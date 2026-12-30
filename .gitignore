@@ -1,0 +1,17 @@
+# Runtime logs and locks
+launcher.log
+.launcher.lock
+
+# Patch backups and temporary files
+*.bak
+*.tmp
+*.thought-cn.bak
+*.thought-cn.tmp
+
+# Local custom shortcut icons
+*.ico
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
