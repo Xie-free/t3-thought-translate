@@ -15,7 +15,7 @@ Translate model thinking traces from **any source language into your preferred t
 ### Settings Modal & Built-in OpenAI Usage / Cost Tracker (`Alt + Shift + T`)
 
 <p align="center">
-  <img src="./docs/demo-settings-cost.png" alt="Settings Modal and Built-in OpenAI Cost Tracker" width="520" />
+  <img src="./docs/demo-settings-en.png" alt="Settings Modal and Built-in OpenAI Cost Tracker (English UI)" width="480" />
 </p>
 
 ## Key Features

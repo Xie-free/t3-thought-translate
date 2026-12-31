@@ -15,7 +15,7 @@
 ### 设置面板与内置 OpenAI 花费统计（`Alt + Shift + T`）
 
 <p align="center">
-  <img src="./docs/demo-settings-cost.png" alt="设置面板与 OpenAI 翻译花费统计" width="520" />
+  <img src="./docs/demo-settings-zh.png" alt="设置面板与 OpenAI 翻译花费统计（中文界面）" width="480" />
 </p>
 
 ## 核心特性
