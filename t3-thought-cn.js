@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         T3 Code Thought Translator
 // @namespace    t3-thought-cn
-// @version      1.3.1
+// @version      1.3.2
 // @description  Translate T3 Code reasoning/thought traces from any language into your target language in-place, with OpenAI usage & cost tracking
 // @match        http://localhost:3773/*
 // @match        http://127.0.0.1:3773/*
@@ -63,7 +63,7 @@
 
   const DEFAULTS = {
     key: '', base: 'https://api.openai.com/v1', model: 'gpt-6-luna',
-    lang: 'zh-CN', customLang: '',
+    lang: 'zh-CN', customLang: '', uiLang: 'auto',
     mode: 'replace', auto: true, live: true, extra: '',
   };
   const ls = {
@@ -83,7 +83,12 @@
     const found = LANGS.find((l) => l.id === cfg.lang) || LANGS[0];
     return { ...found, code: found.id };
   };
-  const isZhUI = () => cfg.lang === 'zh-CN' || cfg.lang === 'zh-TW' || (cfg.lang === 'custom' && /^zh/i.test(typeof navigator !== 'undefined' ? navigator.language || '' : ''));
+  const isZhUI = () => {
+    if (cfg.uiLang === 'zh') return true;
+    if (cfg.uiLang === 'en') return false;
+    const nav = String(typeof navigator !== 'undefined' ? navigator.language || '' : '');
+    return nav ? /^zh/i.test(nav) : (cfg.lang === 'zh-CN' || cfg.lang === 'zh-TW');
+  };
   const ui = (zh, en) => (isZhUI() ? zh : en);
 
   function $(tag, attrs, ...kids) {
@@ -473,7 +478,7 @@ Rules:
 
   async function chat(msgs, signal, onText, way = {}) { // way.via：实际走的线路；way.once：失败了不自动重试
     const url = endpoint(), model = modelName(), id = url + ' ' + model, steps = options(model);
-    if (/[^\x21-\x7e]/.test(cfg.key.trim())) throw new ApiError('API Key 里混进了空格或中文字符', { fatal: true });
+    if (/[^\x21-\x7e]/.test(cfg.key.trim())) throw new ApiError(ui('API Key 里混进了空格或中文字符', 'API Key contains whitespace or non-ASCII characters'), { fatal: true });
     let step = stepOf.get(id) || 0;
     let wantUsage = (isOpenAIBase(url) || !!openaiRate(model)) && !noStreamUsage.has(id);
     for (let tries = 0; ;) {
@@ -513,14 +518,14 @@ Rules:
 
   async function relay() { // 先确认对方真的是转发模块，才会把 Key 交过去
     const list = backends(), due = window.desktopBridge || relayed; // due：这里本该有转发，没有就要说明原因
-    let why = due && !list.length ? 'T3 Code 的后端还没有启动好，请稍后再试' : '';
+    let why = due && !list.length ? ui('T3 Code 的后端还没有启动好，请稍后再试', 'T3 Code backend is still starting, please try again shortly') : '';
     for (const at of list) {
       let r = relays.get(at);
       if (!r || r.until < Date.now()) {
         const ok = await fetch(at + RELAY, { method: 'OPTIONS', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(3000) })
           .then((res) => res.headers.has('x-t3cn-proxy-handled'), () => false);
         relayed ||= ok;
-        relays.set(at, (r = ok ? { ok } : { until: Date.now() + 20000, why: !due ? '' : relayed ? 'T3 Code 的后端暂时没有应答，请稍后再试' : '本机转发没有应答，请重新运行安装脚本，再重启 T3 Code' }));
+        relays.set(at, (r = ok ? { ok } : { until: Date.now() + 20000, why: !due ? '' : relayed ? ui('T3 Code 的后端暂时没有应答，请稍后再试', 'T3 Code backend did not respond, please retry shortly') : ui('本机转发没有应答，请重新运行安装脚本，再重启 T3 Code', 'Local relay did not respond; re-run the installer and restart T3 Code') }));
       }
       if (r.ok) return { at };
       why ||= r.why;
@@ -539,23 +544,23 @@ Rules:
       const r = await relay();
       why = r.why || why;
       if (!r.at) break;
-      way.via = '本机转发';
+      way.via = ui('本机转发', 'Local relay');
       let res;
       try { res = await post(r.at + RELAY, { 'x-t3cn-proxy': '1' }, { url, key, body }); } catch (e) {
         if (signal.aborted) throw e;
-        relays.delete(r.at); why = '和 T3 Code 后端的连接断开了'; // 后端可能刚重启：重新取地址，再试一次
+        relays.delete(r.at); why = ui('和 T3 Code 后端的连接断开了', 'Disconnected from T3 Code backend'); // 后端可能刚重启：重新取地址，再试一次
         continue;
       }
       const via = /via=([^;]+)/.exec(res.headers.get('x-t3cn-proxy-handled'))?.[1], code = res.headers.get('x-t3cn-proxy-error');
-      if (via) way.via += via === 'direct' ? '（没有经过代理）' : ` → 代理 ${via}`;
+      if (via) way.via += via === 'direct' ? ui('（没有经过代理）', ' (direct)') : ui(` → 代理 ${via}`, ` → proxy ${via}`);
       if (via && !code) return res; // 接口自己的回应，成败都原样交回去
-      why = json(await res.text().catch(() => ''), {}).error?.message || '本机转发没有正确应答';
+      why = json(await res.text().catch(() => ''), {}).error?.message || ui('本机转发没有正确应答', 'Invalid response from local relay');
       // 转发模块没能连到接口。桌面端直连注定被拦，直接报告原因；普通浏览器还可以自己试一次
       if (code && window.desktopBridge) throw new ApiError(why, { fatal: code === 'bad-request', wait: /down|refused|dns|timeout|network/.test(code) ? 1.5 : 0 });
       relays.set(r.at, { until: Date.now() + 30000, why });
       break;
     }
-    way.via = '浏览器直连' + (why && `。原因：${why}`);
+    way.via = ui('浏览器直连', 'Direct browser fetch') + (why && ui(`。原因：${why}`, ` (${why})`));
     try {
       return await post(url, { Authorization: 'Bearer ' + key }, body, { referrerPolicy: 'no-referrer' });
     } catch (e) {
@@ -569,18 +574,18 @@ Rules:
     const ctrl = new AbortController(), stop = () => ctrl.abort();
     let timer = 0, late = false, fin = false, usage = null, respModel = ''; // fin：已经收到 [DONE]，译文是完整的
     const alive = () => { clearTimeout(timer); timer = setTimeout(() => { late = true; ctrl.abort(); }, fin ? 800 : 60000); };
-    const broken = (msg) => new ApiError(late ? '接口超过 60 秒没有响应' : msg, { wait: late ? 0 : 1.5 });
+    const broken = (msg) => new ApiError(late ? ui('接口超过 60 秒没有响应', 'API timed out after 60s') : msg, { wait: late ? 0 : 1.5 });
     signal.addEventListener('abort', stop, { once: true });
     try {
       let res;
-      try { res = await send(url, body, ctrl.signal, way, alive); } catch (e) { throw e instanceof ApiError ? e : broken('请求没有发出去'); }
+      try { res = await send(url, body, ctrl.signal, way, alive); } catch (e) { throw e instanceof ApiError ? e : broken(ui('请求没有发出去', 'Failed to send request')); }
       if (!res.ok) throw await httpError(res);
-      if (!res.body) throw new ApiError('接口没有返回内容');
+      if (!res.body) throw new ApiError(ui('接口没有返回内容', 'API returned an empty response'));
 
       const reader = res.body.getReader(), dec = new TextDecoder();
       let buf = '', raw = '', text = '', end = '', sse = false;
       const add = (j) => {
-        if (j.error) throw new ApiError('接口返回错误：' + brief(j.error.message || j.error));
+        if (j.error) throw new ApiError(ui('接口返回错误：', 'API error: ') + brief(j.error.message || j.error));
         if (typeof j.model === 'string' && j.model) respModel = j.model;
         if (j.usage && typeof j.usage === 'object') usage = j.usage;
         const c = j.choices?.[0];
@@ -591,7 +596,7 @@ Rules:
       };
       for (let done = false; !done;) {
         let part;
-        try { part = await reader.read(); } catch { if (fin) break; throw broken('连接中断，译文没有收完'); }
+        try { part = await reader.read(); } catch { if (fin) break; throw broken(ui('连接中断，译文没有收完', 'Connection dropped before translation finished')); }
         done = part.done;
         buf += done ? dec.decode() + '\n' : dec.decode(part.value, { stream: true });
         const lines = buf.split(/\r\n|\n|\r/);
@@ -607,12 +612,12 @@ Rules:
       }
       if (!sse) { // 有些中转站不支持流式，会一次性返回 JSON；地址填错时常见的是一张网页
         const j = json(raw, null);
-        if (!j) throw new ApiError('接口返回的不是翻译结果，请检查 Base URL（通常以 /v1 结尾）', { fatal: true });
+        if (!j) throw new ApiError(ui('接口返回的不是翻译结果，请检查 Base URL（通常以 /v1 结尾）', 'Unexpected non-JSON response; check Base URL (usually ends with /v1)'), { fatal: true });
         add(j);
       }
-      if (end === 'length') throw new ApiError('译文超出模型的输出上限，被截断了');
-      if (end === 'content_filter') throw new ApiError('内容被接口的安全策略拦截');
-      if (!text.trim()) throw new ApiError('接口没有返回内容');
+      if (end === 'length') throw new ApiError(ui('译文超出模型的输出上限，被截断了', 'Translation was truncated due to model output limit'));
+      if (end === 'content_filter') throw new ApiError(ui('内容被接口的安全策略拦截', 'Content was blocked by the API safety filter'));
+      if (!text.trim()) throw new ApiError(ui('接口没有返回内容', 'API returned empty content'));
       return text;
     } finally {
       if (usage) cost.record(url, body.model, respModel, usage);
@@ -624,47 +629,47 @@ Rules:
 
   const brief = (s, max = 140) => String(s || '').replace(/sk-[\w*-]+/g, 'sk-…').replace(/\s+/g, ' ').trim().slice(0, max);
   // 完整说明：结论、接口的原话、走的线路，各占一行
-  const detail = (e, way) => [e.message, e.raw && `接口原话：${e.raw}`, way.via && `线路：${way.via}`].filter(Boolean).join('\n');
+  const detail = (e, way) => [e.message, e.raw && ui(`接口原话：${e.raw}`, `Details: ${e.raw}`), way.via && ui(`线路：${way.via}`, `Route: ${way.via}`)].filter(Boolean).join('\n');
 
   async function httpError(res) {
     const s = res.status, body = await res.text().catch(() => ''), j = [json(body, {})].flat()[0] ?? {};
     const er = j.error ?? j, msg = brief(er.message ?? (typeof er === 'string' ? er : /<title>([^<]*)/i.exec(body)?.[1]), 300), tag = `${er.code} ${er.type} ${msg}`;
     const err = (message, extra) => new ApiError(message, { raw: msg, ...extra }), sure = { fatal: true, sure: true };
-    if (/unsupported_country|region, or territory/i.test(tag)) return err(`OpenAI 不支持当前网络所在地区（${s}），请换代理节点或中转地址`, sure);
-    if (s === 402 || /insufficient_quota|billing|exceeded your current quota/i.test(tag)) return err(`账户额度不足（${s}），请检查余额`, sure);
-    if (/model/i.test(tag) && (s === 404 || /model_not_found|does not exist/i.test(tag))) return err(`模型「${modelName()}」不存在或没有使用权限（${s}）`, sure);
-    if (s === 403 && /^\s*</.test(body)) return err('请求被网关拦下了（403），多半是当前网络节点的问题，请换一个节点', sure);
-    if (s === 401 || s === 403) return err(`API Key 无效或没有权限（${s}）`, sure);
-    if (s === 429) return err('请求太频繁（429），稍后再试', { wait: +res.headers.get('retry-after') || 2 });
-    if (s === 404 || s === 405) return err(`接口地址不对（${s}），Base URL 通常以 /v1 结尾`, { fatal: true });
-    if (s >= 300 && s < 400) return err(`接口搬到了别的地址（${s}），请检查 Base URL，比如 http 要不要改成 https`, { fatal: true });
-    if (s === 400 || s === 422) return new ApiError(`接口拒绝了请求（${s}）：${msg || '没有说明原因'}`, { param: true });
-    if (s >= 500 || s === 408) return err(`接口暂时出错（${s}），稍后再试`, { wait: 1.5 });
-    return err(`请求失败（${s}）`);
+    if (/unsupported_country|region, or territory/i.test(tag)) return err(ui(`OpenAI 不支持当前网络所在地区（${s}），请换代理节点或中转地址`, `OpenAI is not available in this region (${s}); switch proxy node or Base URL`), sure);
+    if (s === 402 || /insufficient_quota|billing|exceeded your current quota/i.test(tag)) return err(ui(`账户额度不足（${s}），请检查余额`, `Insufficient quota (${s}); please check your billing balance`), sure);
+    if (/model/i.test(tag) && (s === 404 || /model_not_found|does not exist/i.test(tag))) return err(ui(`模型「${modelName()}」不存在或没有使用权限（${s}）`, `Model "${modelName()}" does not exist or is not accessible (${s})`), sure);
+    if (s === 403 && /^\s*</.test(body)) return err(ui('请求被网关拦下了（403），多半是当前网络节点的问题，请换一个节点', 'Blocked by upstream gateway (403); try switching your proxy/network node'), sure);
+    if (s === 401 || s === 403) return err(ui(`API Key 无效或没有权限（${s}）`, `Invalid API Key or unauthorized (${s})`), sure);
+    if (s === 429) return err(ui('请求太频繁（429），稍后再试', 'Rate limited (429), retrying shortly'), { wait: +res.headers.get('retry-after') || 2 });
+    if (s === 404 || s === 405) return err(ui(`接口地址不对（${s}），Base URL 通常以 /v1 结尾`, `Endpoint not found (${s}); Base URL usually ends with /v1`), { fatal: true });
+    if (s >= 300 && s < 400) return err(ui(`接口搬到了别的地址（${s}），请检查 Base URL，比如 http 要不要改成 https`, `Endpoint redirected (${s}); check Base URL (e.g. http vs https)`), { fatal: true });
+    if (s === 400 || s === 422) return new ApiError(ui(`接口拒绝了请求（${s}）：${msg || '没有说明原因'}`, `Bad request (${s}): ${msg || 'no details'}`), { param: true });
+    if (s >= 500 || s === 408) return err(ui(`接口暂时出错（${s}），稍后再试`, `Temporary API error (${s}), retrying shortly`), { wait: 1.5 });
+    return err(ui(`请求失败（${s}）`, `Request failed (${s})`));
   }
 
   // 浏览器直连失败：区分“连不上”和“连上了，但响应被浏览器拦下”。OpenAI 在 Key 无效时就不带跨域头，
   // 但它的模型查询接口带，所以后一种情况再去那里问一次真实原因
   async function netError(url, why, way) {
     let u;
-    try { u = new URL(url); } catch { return new ApiError('Base URL 格式不对', { fatal: true }); }
+    try { u = new URL(url); } catch { return new ApiError(ui('Base URL 格式不对', 'Invalid Base URL format'), { fatal: true }); }
     if (location.protocol === 'https:' && u.protocol === 'http:' && !/^(localhost|127\.|\[::1\])/.test(u.hostname)) {
-      return new ApiError('HTTPS 页面不能请求 HTTP 接口，请把 Base URL 换成 https', { fatal: true });
+      return new ApiError(ui('HTTPS 页面不能请求 HTTP 接口，请把 Base URL 换成 https', 'HTTPS page cannot call an HTTP endpoint; switch Base URL to https'), { fatal: true });
     }
     const get = (to, init) => fetch(to, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: AbortSignal.timeout(8000), ...init }).catch(() => null);
     if (!await get(u, { mode: 'no-cors' })) {
-      if (why) way.via = `本机转发不通，浏览器直连也连不上 ${u.host}`;
-      return new ApiError(why || `连不上 ${u.host}，请检查网络、代理或 Base URL`, { wait: 1.5 });
+      if (why) way.via = ui(`本机转发不通，浏览器直连也连不上 ${u.host}`, `Both local relay and direct fetch failed to reach ${u.host}`);
+      return new ApiError(why || ui(`连不上 ${u.host}，请检查网络、代理或 Base URL`, `Cannot reach ${u.host}; check network, proxy, or Base URL`), { wait: 1.5 });
     }
     const res = await get(url.replace(/chat\/completions$/, 'models/') + encodeURIComponent(modelName()), { headers: { Authorization: 'Bearer ' + cfg.key.trim() } });
     const real = res && !res.ok ? await httpError(res) : null;
     if (real?.sure) return real;
     if (why) { // 转发只是暂时不通，不要因此暂停自动翻译
-      way.via = '本机转发不通，浏览器直连又被跨域规则（CORS）拦下';
+      way.via = ui('本机转发不通，浏览器直连又被跨域规则（CORS）拦下', 'Local relay failed and direct fetch was blocked by CORS');
       return new ApiError(why, { wait: 1.5 });
     }
-    const hint = res?.ok ? 'Key 和模型都没问题，可能是额度不足' : '请在中转站开启 CORS';
-    return new ApiError(`${u.host} 能连上，但没有放行跨域（CORS），浏览器读不到它的回应；${hint}`, { fatal: true, param: true });
+    const hint = res?.ok ? ui('Key 和模型都没问题，可能是额度不足', 'Key and model look valid; check billing quota') : ui('请在中转站开启 CORS', 'enable CORS on your API proxy');
+    return new ApiError(ui(`${u.host} 能连上，但没有放行跨域（CORS），浏览器读不到它的回应；${hint}`, `${u.host} is reachable but blocked by CORS; ${hint}`), { fatal: true, param: true });
   }
 
   /* ==================== OpenAI 用量与费用统计 ==================== */
@@ -906,7 +911,7 @@ Rules:
       } catch (e) {
         if (!ctrl.signal.aborted) {
           for (const b of blocks) b.redo = false;
-          this.err = e instanceof ApiError ? e.message : '翻译出错：' + brief(e.message);
+          this.err = e instanceof ApiError ? e.message : ui('翻译出错：', 'Translation error: ') + brief(e.message);
           this.tip = detail(e, way);
           if (e.fatal) { halted = this.err; for (const v of views.values()) repaint(v); }
         }
@@ -1254,6 +1259,9 @@ Rules:
     const langSelect = $('select', { name: 'lang' }, ...LANGS.map((l) => $('option', { value: l.id, selected: cfg.lang === l.id }, l.label)));
     const customInput = text('customLang', {});
     const customWrap = $('label', { class: 't3cn-field', hidden: cfg.lang !== 'custom' }, $('span', null, ''), customInput);
+    const uiLangLbl = $('span', null, '');
+    const uiAutoTxt = $('span', null, '');
+    const uiRadio = (v, spanEl) => $('label', null, $('input', { type: 'radio', name: 'uiLang', value: v, checked: (cfg.uiLang || 'auto') === v }), spanEl);
     const modeLbl = $('span', null, '');
     const modeReplaceTxt = $('span', null, '');
     const modeBilingualTxt = $('span', null, '');
@@ -1328,6 +1336,8 @@ Rules:
       customWrap.firstElementChild.textContent = ui('自定义目标语言', 'Custom target language');
       customInput.setAttribute('placeholder', ui('例如：Italiano、Vietnamese、Arabic', 'e.g. Italiano, Vietnamese, Arabic'));
       customWrap.hidden = cfg.lang !== 'custom';
+      uiLangLbl.textContent = ui('界面语言', 'UI language');
+      uiAutoTxt.textContent = ui('自动', 'Auto');
       modeLbl.textContent = ui('显示模式', 'Display mode');
       modeReplaceTxt.textContent = ui('无缝替换原文', 'Replace');
       modeBilingualTxt.textContent = ui('双语对照', 'Bilingual');
@@ -1359,6 +1369,7 @@ Rules:
       $('label', { class: 't3cn-field' }, modelLbl, modelInput),
       $('label', { class: 't3cn-field' }, langLbl, langSelect),
       customWrap,
+      $('div', { class: 't3cn-field t3cn-row' }, uiLangLbl, $('div', { class: 't3cn-seg' }, uiRadio('auto', uiAutoTxt), uiRadio('zh', $('span', null, '中文')), uiRadio('en', $('span', null, 'English')))),
       $('div', { class: 't3cn-field t3cn-row' }, modeLbl, $('div', { class: 't3cn-seg' }, modeRadio('replace', modeReplaceTxt), modeRadio('bilingual', modeBilingualTxt))),
       $('label', { class: 't3cn-field t3cn-row' }, $('span', null, autoTitle, autoHint), $('input', { type: 'checkbox', role: 'switch', name: 'auto', checked: cfg.auto })),
       $('label', { class: 't3cn-field t3cn-row' }, $('span', null, liveTitle, liveHint), $('input', { type: 'checkbox', role: 'switch', name: 'live', checked: cfg.live })),
@@ -1368,15 +1379,20 @@ Rules:
       $('div', { class: 't3cn-foot' }, test, wipe, doneBtn));
 
     const onFormChange = () => {
-      const f = new FormData(form);
+      const f = new FormData(form), prevUi = isZhUI();
       cfg = {
         ...cfg,
         key: f.get('key').trim(), base: f.get('base').trim(), model: f.get('model').trim(),
-        lang: f.get('lang') || 'zh-CN', customLang: f.get('customLang').trim(),
+        lang: f.get('lang') || 'zh-CN', customLang: f.get('customLang').trim(), uiLang: f.get('uiLang') || 'auto',
         mode: f.get('mode'), extra: f.get('extra'), auto: f.has('auto'), live: f.has('live'),
       };
       ls.set('cfg', JSON.stringify(cfg));
       syncLabels();
+      if (dlg) dlg.setAttribute('aria-label', ui('思考翻译设置', 'Thought Translator Settings'));
+      if (prevUi !== isZhUI()) {
+        for (const v of views.values()) v.paint();
+        for (const el of document.querySelectorAll('.t3cn-trig')) if (![...views.values()].some((v) => v.trig === el)) setTrig(el, null);
+      }
       say('');
     };
     form.addEventListener('input', onFormChange);
@@ -1553,6 +1569,6 @@ ${ROW}:is(:hover, :focus-within) > [role="button"] > .t3cn-trig { opacity: .85; 
     if (e.key === 't3cn:usage') paintCost?.();
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) scan(); });
-  window.__t3ThoughtCN = { version: '1.3.1', openSettings, scan, usage: () => cost.read() };
+  window.__t3ThoughtCN = { version: '1.3.2', openSettings, scan, usage: () => cost.read() };
   scan();
 })();

@@ -21,7 +21,7 @@ Translate model thinking traces from **any source language into your preferred t
 ## Key Features
 
 - **Any Language → Target Language**: Supports 10 built-in target languages plus custom language input. Includes zero-cost local language detection (CJK/Cyrillic script ratios + Latin stopword heuristics) so thoughts already in your target language are automatically skipped without wasting API tokens.
-- **Auto Bilingual UI (English / Chinese)**: Settings dialog, inline hover controls (`Tr / Orig / Retry / Settings` ↔ `译 / 原文 / 重译 / 设置`), and status labels automatically adapt to English or Chinese based on your target language.
+- **Independent Bilingual UI (Auto / 中文 / English)**: Switch the settings dialog, inline hover controls (`Tr / Orig / Retry / Settings` ↔ `译 / 原文 / 重译 / 设置`), and error diagnostics between `Auto` (follows OS/browser locale), `中文`, and `English` independently from your translation target language.
 - **Zero React DOM Mutation**: Never edits or removes React-managed nodes. Translations are injected as sibling DOM nodes and toggled via CSS `:has()`, so original reasoning text automatically stays safe and recoverable.
 - **Incremental Streaming Translation & Local LRU Cache**: Translates thought blocks segment-by-segment as the model streams, diffs blocks to avoid flicker, preserves native syntax-highlighted code blocks, and caches translations per target language in `localStorage` (~1.5 MB LRU cap).
 - **Replace & Bilingual Modes**: Switch seamlessly between replacing original reasoning inline or viewing bilingual blocks side-by-side. Collapsed reasoning rows and live status lines also map to translated titles automatically.
